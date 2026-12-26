@@ -13,6 +13,7 @@ struct WindowFrame {
     y: f64,
     width: f64,
     height: f64,
+    presentation_options: u64,
 }
 
 #[cfg(target_os = "macos")]
@@ -292,7 +293,9 @@ impl eframe::App for Preview {
                 );
                 let previous_opacity = ui.opacity();
                 ui.set_opacity(previous_opacity * (0.35 + 0.65 * opening));
-                ui.painter().rect_filled(picture_rect, 12.0, Color32::BLACK);
+                let corner_radius = if self.expanded { 0 } else { 12 };
+                ui.painter()
+                    .rect_filled(picture_rect, corner_radius, Color32::BLACK);
                 let mut image_hit = picture_rect;
                 if let Some(texture) = &self.texture {
                     let size = texture.size_vec2();
@@ -302,7 +305,8 @@ impl eframe::App for Preview {
                     image_hit = image_rect;
                     ui.put(
                         image_rect,
-                        egui::Image::new((texture.id(), image_rect.size())).corner_radius(12),
+                        egui::Image::new((texture.id(), image_rect.size()))
+                            .corner_radius(corner_radius),
                     );
                 } else if let Some(error) = &self.error {
                     ui.painter().text(
@@ -333,6 +337,7 @@ impl eframe::App for Preview {
                     self.expand(&ctx);
                 }
                 if opening >= 1.0
+                    && !self.expanded
                     && !on_transport
                     && response.drag_started_by(egui::PointerButton::Primary)
                 {
