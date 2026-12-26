@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use eframe::egui::{self, Color32, ColorImage, RichText, TextureHandle, TextureOptions};
+use eframe::egui::{self, Color32, ColorImage, Stroke, TextureHandle, TextureOptions};
 use sb_media::SeekablePlayer;
 
 use crate::PreviewOptions;
@@ -97,6 +97,12 @@ impl eframe::App for Preview {
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
             self.set_playing(!self.playing);
         }
+        if ctx.input(|i| i.key_pressed(egui::Key::F) || i.key_pressed(egui::Key::Enter)) {
+            self.expand(&ctx);
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Q)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.expanded {
                 self.expand(&ctx);
@@ -155,57 +161,124 @@ impl eframe::App for Preview {
                 if response.double_clicked() {
                     self.expand(&ctx);
                 }
-                if response.hovered() {
+                if ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p))) {
                     self.hover_until = ctx.input(|i| i.time) + 1.5;
                 }
 
                 if ctx.input(|i| i.time) <= self.hover_until {
                     let controls = egui::Rect::from_min_max(
-                        egui::pos2(rect.left() + 16.0, rect.bottom() - 68.0),
-                        egui::pos2(rect.right() - 16.0, rect.bottom() - 12.0),
+                        egui::pos2(rect.left() + 14.0, rect.bottom() - 68.0),
+                        egui::pos2(rect.right() - 14.0, rect.bottom() - 14.0),
                     );
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(controls), |ui| {
-                        egui::Frame::new()
-                            .fill(Color32::from_black_alpha(210))
-                            .corner_radius(9)
-                            .inner_margin(8)
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    if ui.button(if self.playing { "⏸" } else { "▶" }).clicked()
-                                    {
-                                        self.set_playing(!self.playing);
-                                    }
-                                    let mut at = self.position as f32;
-                                    let slider = egui::Slider::new(
-                                        &mut at,
-                                        0.0..=self.duration.max(0.01) as f32,
-                                    )
-                                    .show_value(false);
-                                    if ui
-                                        .add_sized([ui.available_width() - 80.0, 24.0], slider)
-                                        .changed()
-                                    {
-                                        self.seek(at as f64);
-                                    }
-                                    if ui.button(if self.expanded { "↙" } else { "⛶" }).clicked()
-                                    {
-                                        self.expand(&ctx);
-                                    }
-                                });
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} / {}",
-                                        clock(self.position),
-                                        clock(self.duration)
-                                    ))
-                                    .small()
-                                    .color(Color32::LIGHT_GRAY),
-                                );
-                            });
-                    });
+                    ui.painter()
+                        .rect_filled(controls, 12.0, Color32::from_black_alpha(190));
+                    let center_y = controls.top() + 23.0;
+                    let play_rect = egui::Rect::from_center_size(
+                        egui::pos2(controls.left() + 27.0, center_y),
+                        egui::vec2(36.0, 38.0),
+                    );
+                    let full_rect = egui::Rect::from_center_size(
+                        egui::pos2(controls.right() - 27.0, center_y),
+                        egui::vec2(36.0, 38.0),
+                    );
+                    let track = egui::Rect::from_min_max(
+                        egui::pos2(play_rect.right() + 12.0, center_y - 1.5),
+                        egui::pos2(full_rect.left() - 12.0, center_y + 1.5),
+                    );
+                    let seek_hit = track.expand2(egui::vec2(0.0, 14.0));
+                    let painter = ui.painter();
+                    painter.rect_filled(track, 2.0, Color32::from_white_alpha(72));
+                    let progress = if self.duration > 0.0 {
+                        (self.position / self.duration).clamp(0.0, 1.0) as f32
+                    } else {
+                        0.0
+                    };
+                    let x = track.left() + track.width() * progress;
+                    painter.rect_filled(
+                        egui::Rect::from_min_max(track.min, egui::pos2(x, track.bottom())),
+                        2.0,
+                        Color32::from_gray(235),
+                    );
+                    painter.circle_filled(egui::pos2(x, center_y), 5.0, Color32::WHITE);
+                    draw_play(painter, play_rect.center(), self.playing);
+                    draw_expand(painter, full_rect.center(), self.expanded);
+                    painter.text(
+                        egui::pos2(controls.center().x, controls.bottom() - 9.0),
+                        egui::Align2::CENTER_BOTTOM,
+                        format!("{} / {}", clock(self.position), clock(self.duration)),
+                        egui::FontId::proportional(11.0),
+                        Color32::from_white_alpha(175),
+                    );
+                    if ui
+                        .interact(play_rect, ui.scope_id().with("play"), egui::Sense::click())
+                        .clicked()
+                    {
+                        self.set_playing(!self.playing);
+                    }
+                    if ui
+                        .interact(
+                            full_rect,
+                            ui.scope_id().with("expand"),
+                            egui::Sense::click(),
+                        )
+                        .clicked()
+                    {
+                        self.expand(&ctx);
+                    }
+                    let seek = ui.interact(
+                        seek_hit,
+                        ui.scope_id().with("seek"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    if (seek.clicked() || seek.dragged()) && self.duration > 0.0 {
+                        if let Some(pointer) = seek.interact_pointer_pos() {
+                            let fraction =
+                                ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
+                            self.seek(fraction as f64 * self.duration);
+                        }
+                    }
                 }
             });
         ctx.request_repaint_after(Duration::from_millis(if self.playing { 16 } else { 100 }));
+    }
+}
+
+fn draw_play(p: &egui::Painter, at: egui::Pos2, playing: bool) {
+    if playing {
+        for dx in [-4.0, 4.0] {
+            p.line_segment(
+                [at + egui::vec2(dx, -6.0), at + egui::vec2(dx, 6.0)],
+                Stroke::new(2.5, Color32::WHITE),
+            );
+        }
+    } else {
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                at + egui::vec2(-4.0, -7.0),
+                at + egui::vec2(7.0, 0.0),
+                at + egui::vec2(-4.0, 7.0),
+            ],
+            Color32::WHITE,
+            Stroke::NONE,
+        ));
+    }
+}
+
+fn draw_expand(p: &egui::Painter, at: egui::Pos2, expanded: bool) {
+    let color = Stroke::new(1.8, Color32::WHITE);
+    let (outer, direction) = if expanded { (4.0, 1.0) } else { (9.0, -1.0) };
+    for sx in [-1.0, 1.0] {
+        for sy in [-1.0, 1.0] {
+            let corner = at + egui::vec2(sx * outer, sy * outer);
+            p.line_segment(
+                [corner, corner + egui::vec2(sx * direction * 4.0, 0.0)],
+                color,
+            );
+            p.line_segment(
+                [corner, corner + egui::vec2(0.0, sy * direction * 4.0)],
+                color,
+            );
+        }
     }
 }
 
