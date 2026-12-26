@@ -30,3 +30,9 @@ drag the seek bar to jump. Double click the picture, press F or Enter, or use th
 expand button to fill the usable display area. Escape returns to the original size
 or closes the window; Q quits. Playback loops. Audio is deferred.
 
+Hovering the seekbar shows a small live preview of that point in the clip. The
+preview uses a separate FilmCraft player, so it does not disturb the main video.
+Both the preview and seekbar clicks land on the preceding indexed keyframe when
+the container has a sync-sample table. Without one, FilmCraft requests the target
+frame through its decoder.
+

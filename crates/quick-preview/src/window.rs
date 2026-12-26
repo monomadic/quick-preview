@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, ColorImage, Stroke, TextureHandle, TextureOptions};
 use sb_media::SeekablePlayer;
@@ -36,12 +36,36 @@ struct Preview {
     controls_opacity: f32,
     last_ui_time: f64,
     error: Option<String>,
+    hover: Option<HoverPreview>,
+    seek_pending: bool,
+    preview_size: (u32, u32),
+}
+
+/// A separate, paced FilmCraft lane so hovering never moves the watched video.
+struct HoverPreview {
+    player: SeekablePlayer,
+    texture: Option<TextureHandle>,
+    sought: f64,
+    sought_at: Instant,
+    hot_at: Instant,
+    pointer_x: f32,
+    landed: bool,
 }
 
 impl Preview {
     fn new(_cc: &eframe::CreationContext<'_>, options: PreviewOptions) -> Self {
         let meta = sb_media::probe(&options.path);
         let duration = meta.as_ref().and_then(|m| m.duration).unwrap_or(0.0);
+        let (source_w, source_h, rotation) =
+            meta.as_ref()
+                .map_or((options.width as f64, options.height as f64, 0.0), |m| {
+                    (
+                        m.width.unwrap_or(options.width as u64) as f64,
+                        m.height.unwrap_or(options.height as u64) as f64,
+                        m.rotation.unwrap_or(0.0),
+                    )
+                });
+        let preview_size = thumbnail_size(source_w, source_h, rotation);
         let playing = options.autoplay;
         let player = playing.then(|| Self::spawn(&options, 0.0)).flatten();
         let error = if player.is_none() && playing {
@@ -60,6 +84,9 @@ impl Preview {
             controls_opacity: 0.0,
             last_ui_time: 0.0,
             error,
+            hover: None,
+            seek_pending: false,
+            preview_size,
         }
     }
 
@@ -81,6 +108,8 @@ impl Preview {
 
     fn seek(&mut self, seconds: f64) {
         self.position = seconds.clamp(0.0, self.duration.max(0.0));
+        self.hover = None;
+        self.seek_pending = true;
         if let Some(player) = &self.player {
             player.seek(self.position, false);
         } else {
@@ -93,6 +122,66 @@ impl Preview {
     fn expand(&mut self, ctx: &egui::Context) {
         self.expanded = !self.expanded;
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(self.expanded));
+    }
+
+    fn step_hover(&mut self, ctx: &egui::Context, target: Option<(f64, f32)>) {
+        let now = Instant::now();
+        if let Some((time, pointer_x)) =
+            target.filter(|_| self.texture.is_some() && !self.seek_pending)
+        {
+            if self.hover.is_none() {
+                let (w, h) = self.preview_size;
+                self.hover =
+                    Self::spawn_preview(&self.options, w, h, time).map(|player| HoverPreview {
+                        player,
+                        texture: None,
+                        sought: time,
+                        sought_at: now,
+                        hot_at: now,
+                        pointer_x,
+                        landed: false,
+                    });
+            }
+            if let Some(hover) = &mut self.hover {
+                hover.hot_at = now;
+                hover.pointer_x = pointer_x;
+                let moved = (time - hover.sought).abs() > 0.002 * self.duration.max(1.0);
+                let min_gap = if hover.landed { 60 } else { 120 };
+                if moved && hover.sought_at.elapsed() >= Duration::from_millis(min_gap) {
+                    hover.player.seek(time, false);
+                    hover.sought = time;
+                    hover.sought_at = now;
+                    hover.landed = false;
+                }
+                if let Some(rgba) = hover.player.take_frame() {
+                    let image = ColorImage::from_rgba_unmultiplied(
+                        [hover.player.w as usize, hover.player.h as usize],
+                        &rgba,
+                    );
+                    if let Some(texture) = &mut hover.texture {
+                        texture.set(image, TextureOptions::LINEAR);
+                    } else {
+                        hover.texture =
+                            Some(ctx.load_texture("seek-hover", image, TextureOptions::LINEAR));
+                    }
+                    hover.player.recycle(rgba);
+                    hover.landed = true;
+                }
+                if hover.player.failed() {
+                    self.hover = None;
+                }
+            }
+        } else if self
+            .hover
+            .as_ref()
+            .is_some_and(|hover| hover.hot_at.elapsed() >= Duration::from_secs(2))
+        {
+            self.hover = None;
+        }
+    }
+
+    fn spawn_preview(options: &PreviewOptions, w: u32, h: u32, at: f64) -> Option<SeekablePlayer> {
+        SeekablePlayer::spawn(&options.path, w, h, at, None)
     }
 }
 
@@ -125,6 +214,7 @@ impl eframe::App for Preview {
         if let Some(player) = &self.player {
             if let Some(rgba) = player.take_frame() {
                 self.position = player.position();
+                self.seek_pending = false;
                 let image = ColorImage::from_rgba_unmultiplied(
                     [player.w as usize, player.h as usize],
                     &rgba,
@@ -204,6 +294,18 @@ impl eframe::App for Preview {
                         egui::pos2(full_rect.left() - 12.0, center_y + 1.5),
                     );
                     let seek_hit = track.expand2(egui::vec2(0.0, 14.0));
+                    let hover_target = ctx
+                        .input(|i| i.pointer.hover_pos())
+                        .filter(|p| {
+                            seek_hit.contains(*p)
+                                && self.duration > 0.0
+                                && !ctx.input(|i| i.pointer.primary_down())
+                        })
+                        .map(|p| {
+                            let fraction = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
+                            (fraction as f64 * self.duration, p.x)
+                        });
+                    self.step_hover(&ctx, hover_target);
                     let painter = ui.painter();
                     painter.rect_filled(track, 2.0, Color32::from_white_alpha(72));
                     let progress = if self.duration > 0.0 {
@@ -227,6 +329,48 @@ impl eframe::App for Preview {
                         egui::FontId::proportional(11.0),
                         Color32::from_white_alpha(175),
                     );
+                    if let Some(hover) = &self.hover
+                        && let Some(texture) = &hover.texture
+                    {
+                        let fade =
+                            (1.0 - hover.hot_at.elapsed().as_secs_f32() / 0.15).clamp(0.0, 1.0);
+                        if fade > 0.0 {
+                            let max_w = (rect.width() - 32.0).clamp(80.0, 240.0);
+                            let max_h = (controls.top() - rect.top() - 40.0).clamp(40.0, 160.0);
+                            let scale =
+                                (max_w / hover.player.w as f32).min(max_h / hover.player.h as f32);
+                            let image_size = egui::vec2(
+                                hover.player.w as f32 * scale,
+                                hover.player.h as f32 * scale,
+                            );
+                            let box_size = image_size + egui::vec2(12.0, 32.0);
+                            let x = (hover.pointer_x - box_size.x * 0.5)
+                                .clamp(rect.left() + 8.0, rect.right() - box_size.x - 8.0);
+                            let box_rect = egui::Rect::from_min_size(
+                                egui::pos2(x, controls.top() - box_size.y - 8.0),
+                                box_size,
+                            );
+                            ui.set_opacity(previous_opacity * self.controls_opacity * fade);
+                            ui.painter()
+                                .rect_filled(box_rect, 9.0, Color32::from_black_alpha(225));
+                            let image_rect = egui::Rect::from_min_size(
+                                box_rect.min + egui::vec2(6.0, 6.0),
+                                image_size,
+                            );
+                            ui.put(
+                                image_rect,
+                                egui::Image::new((texture.id(), image_size)).corner_radius(6),
+                            );
+                            ui.painter().text(
+                                egui::pos2(box_rect.center().x, box_rect.bottom() - 7.0),
+                                egui::Align2::CENTER_BOTTOM,
+                                clock(hover.player.position()),
+                                egui::FontId::proportional(11.0),
+                                Color32::WHITE,
+                            );
+                            ui.set_opacity(previous_opacity * self.controls_opacity);
+                        }
+                    }
                     if ui
                         .interact(play_rect, ui.scope_id().with("play"), egui::Sense::click())
                         .clicked()
@@ -248,22 +392,30 @@ impl eframe::App for Preview {
                         ui.scope_id().with("seek"),
                         egui::Sense::click_and_drag(),
                     );
-                    if (seek.clicked() || seek.dragged()) && self.duration > 0.0 {
-                        if let Some(pointer) = seek.interact_pointer_pos() {
-                            let fraction =
-                                ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
-                            self.seek(fraction as f64 * self.duration);
-                        }
+                    if (seek.clicked() || seek.dragged())
+                        && self.duration > 0.0
+                        && let Some(pointer) = seek.interact_pointer_pos()
+                    {
+                        let fraction = ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
+                        self.seek(fraction as f64 * self.duration);
                     }
                     ui.set_opacity(previous_opacity);
+                } else {
+                    self.step_hover(&ctx, None);
                 }
             });
         let fading = self.controls_opacity > 0.0 && self.controls_opacity < 1.0;
-        ctx.request_repaint_after(Duration::from_millis(if self.playing || fading {
-            16
-        } else {
-            100
-        }));
+        let preview_hot = self
+            .hover
+            .as_ref()
+            .is_some_and(|h| h.hot_at.elapsed() < Duration::from_millis(200));
+        ctx.request_repaint_after(Duration::from_millis(
+            if self.playing || fading || preview_hot {
+                16
+            } else {
+                100
+            },
+        ));
     }
 }
 
@@ -309,4 +461,28 @@ fn draw_expand(p: &egui::Painter, at: egui::Pos2, expanded: bool) {
 fn clock(seconds: f64) -> String {
     let seconds = seconds.max(0.0) as u64;
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
+fn thumbnail_size(width: f64, height: f64, rotation: f64) -> (u32, u32) {
+    let (mut width, mut height) = (width.max(1.0), height.max(1.0));
+    if (rotation.rem_euclid(180.0) - 90.0).abs() < 1.0 {
+        std::mem::swap(&mut width, &mut height);
+    }
+    let scale = (240.0 / width).min(160.0 / height);
+    (
+        (width * scale).round().max(2.0) as u32,
+        (height * scale).round().max(2.0) as u32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::thumbnail_size;
+
+    #[test]
+    fn hover_preview_fits_landscape_portrait_and_rotated_sources() {
+        assert_eq!(thumbnail_size(1920.0, 1080.0, 0.0), (240, 135));
+        assert_eq!(thumbnail_size(1080.0, 1920.0, 0.0), (90, 160));
+        assert_eq!(thumbnail_size(1920.0, 1080.0, 90.0), (90, 160));
+    }
 }
