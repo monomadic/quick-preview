@@ -6,6 +6,14 @@ A standalone, silent video preview using Switchblade's FilmCraft-backed player.
 cargo run --release -- /path/to/video.mp4
 ```
 
+## Windowless FilmCraft playback
+
+The library also exposes `Session` for apps that own their own window and event loop.
+Build with `default-features = false` to omit eframe and wgpu. `Session::new`
+starts FilmCraft decoding; poll `take_frame` for RGBA frames, and use `seek` and
+`set_playing` for transport. Probe duration off the UI thread with
+`Session::duration`. The host controls drawing, keys, and window animation.
+
 ## Use from another Rust project
 
 Add the library crate as a dependency:

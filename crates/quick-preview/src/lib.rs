@@ -33,5 +33,9 @@ impl PreviewOptions {
     }
 }
 
+#[cfg(feature = "window")]
 mod window;
+#[cfg(feature = "window")]
 pub use window::show;
+mod session;
+pub use session::Session;

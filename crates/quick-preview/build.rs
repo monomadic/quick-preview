@@ -1,5 +1,5 @@
 fn main() {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "window"))]
     {
         cc::Build::new()
             .file("src/window_shim.m")
