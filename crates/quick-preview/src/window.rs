@@ -14,7 +14,8 @@ pub fn show(options: PreviewOptions) -> eframe::Result {
             .with_inner_size([options.width as f32, options.height as f32])
             .with_min_inner_size([320.0, 180.0])
             .with_decorations(false)
-            .with_transparent(true),
+            .with_transparent(true)
+            .with_has_shadow(false),
         ..Default::default()
     };
     eframe::run_native(
@@ -94,6 +95,12 @@ impl Preview {
 }
 
 impl eframe::App for Preview {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // The default eframe clear has alpha 180. In a transparent borderless
+        // window that paints a square veil around our rounded content.
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
