@@ -2361,6 +2361,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-preview-cli"
+version = "0.1.0"
+dependencies = [
+ "quick-preview",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2538,6 +2545,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 [[package]]
 name = "sb-media"
 version = "0.1.0"
+source = "git+https://github.com/monomadic/switchblade.git?rev=936592196a807702f76bc8a697f0652d331d744b#936592196a807702f76bc8a697f0652d331d744b"
 dependencies = [
  "cc",
  "filmcraft-bitstream",

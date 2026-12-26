@@ -5,6 +5,8 @@ use sb_media::SeekablePlayer;
 
 use crate::PreviewOptions;
 
+/// Open the preview window and run its event loop until the window closes.
+/// Call this on the macOS main thread.
 pub fn show(options: PreviewOptions) -> eframe::Result {
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

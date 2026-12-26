@@ -1,9 +1,17 @@
 [package]
-name = "quick-preview"
+name = "quick-preview-cli"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = ["crates/quick-preview"]
+resolver = "2"
+
+[[bin]]
+name = "quick-preview"
+path = "src/main.rs"
+
 [dependencies]
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu"] }
-sb-media = { path = "/Users/nom/src/switchblade/crates/sb-media" }
+quick-preview = { path = "crates/quick-preview" }
+
 
