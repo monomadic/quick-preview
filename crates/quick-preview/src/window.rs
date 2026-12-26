@@ -54,6 +54,7 @@ struct Preview {
     hover: Option<HoverPreview>,
     seek_pending: bool,
     preview_size: (u32, u32),
+    opening_started: Option<Instant>,
     #[cfg(target_os = "macos")]
     saved_frame: WindowFrame,
 }
@@ -104,6 +105,7 @@ impl Preview {
             hover: None,
             seek_pending: false,
             preview_size,
+            opening_started: None,
             #[cfg(target_os = "macos")]
             saved_frame: WindowFrame::default(),
         }
@@ -139,6 +141,9 @@ impl Preview {
     }
 
     fn expand(&mut self, ctx: &egui::Context) {
+        // A user-triggered size change is immediate, even if the initial
+        // appearance has not quite finished.
+        self.opening_started = Some(Instant::now() - Duration::from_millis(180));
         #[cfg(target_os = "macos")]
         {
             // Called by the eframe UI on the main thread, with the preview
@@ -153,6 +158,14 @@ impl Preview {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(self.expanded));
         }
         ctx.request_repaint();
+    }
+
+    fn opening_progress(&self) -> f32 {
+        let Some(started) = self.opening_started else {
+            return 0.0;
+        };
+        let p = (started.elapsed().as_secs_f32() / 0.18).min(1.0);
+        1.0 - (1.0 - p).powi(3)
     }
 
     fn step_hover(&mut self, ctx: &egui::Context, target: Option<(f64, f32)>) {
@@ -225,6 +238,7 @@ impl eframe::App for Preview {
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
+        self.opening_started.get_or_insert_with(Instant::now);
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
             self.set_playing(!self.playing);
         }
@@ -270,24 +284,34 @@ impl eframe::App for Preview {
             .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT))
             .show(root, |ui| {
                 let rect = ui.max_rect();
-                ui.painter().rect_filled(rect, 12.0, Color32::BLACK);
+                let opening = self.opening_progress();
+                let scale = 0.82 + 0.18 * opening;
+                let picture_rect = egui::Rect::from_center_size(
+                    rect.center() + egui::vec2(0.0, 20.0 * (1.0 - opening)),
+                    rect.size() * scale,
+                );
+                let previous_opacity = ui.opacity();
+                ui.set_opacity(previous_opacity * (0.35 + 0.65 * opening));
+                ui.painter().rect_filled(picture_rect, 12.0, Color32::BLACK);
                 if let Some(texture) = &self.texture {
                     let size = texture.size_vec2();
-                    let scale = (rect.width() / size.x).min(rect.height() / size.y);
-                    let image_rect = egui::Rect::from_center_size(rect.center(), size * scale);
+                    let fit = (picture_rect.width() / size.x).min(picture_rect.height() / size.y);
+                    let image_rect =
+                        egui::Rect::from_center_size(picture_rect.center(), size * fit);
                     ui.put(
                         image_rect,
                         egui::Image::new((texture.id(), image_rect.size())).corner_radius(12),
                     );
                 } else if let Some(error) = &self.error {
                     ui.painter().text(
-                        rect.center(),
+                        picture_rect.center(),
                         egui::Align2::CENTER_CENTER,
                         error,
                         egui::FontId::proportional(15.0),
                         Color32::WHITE,
                     );
                 }
+                ui.set_opacity(previous_opacity);
 
                 // Keep the transport band out of the window-drag surface so
                 // seeking and its buttons always retain the pointer gesture.
@@ -300,16 +324,18 @@ impl eframe::App for Preview {
                     ui.scope_id().with("video"),
                     egui::Sense::click_and_drag(),
                 );
-                if response.double_clicked() {
+                if opening >= 1.0 && response.double_clicked() {
                     self.expand(&ctx);
                 }
-                if response.drag_started_by(egui::PointerButton::Primary) {
+                if opening >= 1.0 && response.drag_started_by(egui::PointerButton::Primary) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
                 let now = ctx.input(|i| i.time);
                 let dt = (now - self.last_ui_time).max(0.0) as f32;
                 self.last_ui_time = now;
-                if ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p))) {
+                if opening < 1.0 {
+                    self.controls_opacity = 0.0;
+                } else if ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p))) {
                     self.controls_opacity = 1.0;
                 } else {
                     self.controls_opacity = (self.controls_opacity - dt / 0.15).max(0.0);
@@ -448,13 +474,14 @@ impl eframe::App for Preview {
                     self.step_hover(&ctx, None);
                 }
             });
+        let opening = self.opening_progress() < 1.0;
         let fading = self.controls_opacity > 0.0 && self.controls_opacity < 1.0;
         let preview_hot = self
             .hover
             .as_ref()
             .is_some_and(|h| h.hot_at.elapsed() < Duration::from_millis(200));
         ctx.request_repaint_after(Duration::from_millis(
-            if self.playing || fading || preview_hot {
+            if self.playing || opening || fading || preview_hot {
                 16
             } else {
                 100

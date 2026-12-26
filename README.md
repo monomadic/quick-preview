@@ -28,9 +28,11 @@ Switchblade's `sb-media` crate to a specific Git revision for FilmCraft playback
 The borderless window shows its transport on hover. Space pauses or plays; click or
 drag the seek bar to jump. Double click the picture, press F or Enter, or use the
 expand button to snap to the usable display area without a macOS fullscreen
-animation. Escape returns to the original size
-or closes the window; Q quits. Drag the video to move the window. Playback loops.
-Audio is deferred.
+animation. Escape returns to the original size or closes the window; Q quits.
+Drag the video to move the window. Playback loops. Audio is deferred.
+
+The window's first appearance grows into place over 180 ms. Fullscreen toggles
+still snap immediately.
 
 Hovering the seekbar shows a small live preview of that point in the clip. The
 preview uses a separate FilmCraft player, so it does not disturb the main video.
