@@ -5,6 +5,21 @@ use sb_media::SeekablePlayer;
 
 use crate::PreviewOptions;
 
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct WindowFrame {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn quick_preview_set_expanded(expand: bool, saved: *mut WindowFrame) -> bool;
+}
+
 /// Open the preview window and run its event loop until the window closes.
 /// Call this on the macOS main thread.
 pub fn show(options: PreviewOptions) -> eframe::Result {
@@ -39,6 +54,8 @@ struct Preview {
     hover: Option<HoverPreview>,
     seek_pending: bool,
     preview_size: (u32, u32),
+    #[cfg(target_os = "macos")]
+    saved_frame: WindowFrame,
 }
 
 /// A separate, paced FilmCraft lane so hovering never moves the watched video.
@@ -87,6 +104,8 @@ impl Preview {
             hover: None,
             seek_pending: false,
             preview_size,
+            #[cfg(target_os = "macos")]
+            saved_frame: WindowFrame::default(),
         }
     }
 
@@ -120,8 +139,20 @@ impl Preview {
     }
 
     fn expand(&mut self, ctx: &egui::Context) {
-        self.expanded = !self.expanded;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(self.expanded));
+        #[cfg(target_os = "macos")]
+        {
+            // Called by the eframe UI on the main thread, with the preview
+            // window focused by the gesture that requested the toggle.
+            if unsafe { quick_preview_set_expanded(!self.expanded, &mut self.saved_frame) } {
+                self.expanded = !self.expanded;
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.expanded = !self.expanded;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(self.expanded));
+        }
+        ctx.request_repaint();
     }
 
     fn step_hover(&mut self, ctx: &egui::Context, target: Option<(f64, f32)>) {

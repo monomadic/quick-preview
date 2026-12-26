@@ -6,3 +6,6 @@ edition = "2024"
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu"] }
 sb-media = { git = "https://github.com/monomadic/switchblade.git", rev = "936592196a807702f76bc8a697f0652d331d744b" }
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
