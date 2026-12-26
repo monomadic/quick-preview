@@ -258,9 +258,22 @@ impl eframe::App for Preview {
                     );
                 }
 
-                let response = ui.interact(rect, ui.scope_id().with("video"), egui::Sense::click());
+                // Keep the transport band out of the window-drag surface so
+                // seeking and its buttons always retain the pointer gesture.
+                let video_hit = egui::Rect::from_min_max(
+                    rect.min,
+                    egui::pos2(rect.right(), rect.bottom() - 68.0),
+                );
+                let response = ui.interact(
+                    video_hit,
+                    ui.scope_id().with("video"),
+                    egui::Sense::click_and_drag(),
+                );
                 if response.double_clicked() {
                     self.expand(&ctx);
+                }
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
                 let now = ctx.input(|i| i.time);
                 let dt = (now - self.last_ui_time).max(0.0) as f32;

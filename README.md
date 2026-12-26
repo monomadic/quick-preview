@@ -28,7 +28,8 @@ Switchblade's `sb-media` crate to a specific Git revision for FilmCraft playback
 The borderless window shows its transport on hover. Space pauses or plays; click or
 drag the seek bar to jump. Double click the picture, press F or Enter, or use the
 expand button to fill the usable display area. Escape returns to the original size
-or closes the window; Q quits. Playback loops. Audio is deferred.
+or closes the window; Q quits. Drag the video to move the window. Playback loops.
+Audio is deferred.
 
 Hovering the seekbar shows a small live preview of that point in the clip. The
 preview uses a separate FilmCraft player, so it does not disturb the main video.
