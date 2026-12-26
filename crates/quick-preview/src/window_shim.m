@@ -19,11 +19,13 @@ bool quick_preview_set_expanded(bool expand, QPWindowFrame *saved) {
         NSRect frame = window.frame;
         *saved = (QPWindowFrame){frame.origin.x, frame.origin.y,
                                  frame.size.width, frame.size.height};
-        [window setFrame:screen.visibleFrame display:YES animate:NO];
+        // Let the normal WGPU resize event paint the new surface. Forcing a
+        // synchronous AppKit display here stalls the playing window.
+        [window setFrame:screen.visibleFrame display:NO animate:NO];
     } else {
         NSRect frame = NSMakeRect(saved->x, saved->y,
                                   saved->width, saved->height);
-        [window setFrame:frame display:YES animate:NO];
+        [window setFrame:frame display:NO animate:NO];
     }
     return true;
 }

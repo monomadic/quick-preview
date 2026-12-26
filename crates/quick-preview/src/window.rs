@@ -293,11 +293,13 @@ impl eframe::App for Preview {
                 let previous_opacity = ui.opacity();
                 ui.set_opacity(previous_opacity * (0.35 + 0.65 * opening));
                 ui.painter().rect_filled(picture_rect, 12.0, Color32::BLACK);
+                let mut image_hit = picture_rect;
                 if let Some(texture) = &self.texture {
                     let size = texture.size_vec2();
                     let fit = (picture_rect.width() / size.x).min(picture_rect.height() / size.y);
                     let image_rect =
                         egui::Rect::from_center_size(picture_rect.center(), size * fit);
+                    image_hit = image_rect;
                     ui.put(
                         image_rect,
                         egui::Image::new((texture.id(), image_rect.size())).corner_radius(12),
@@ -313,21 +315,27 @@ impl eframe::App for Preview {
                 }
                 ui.set_opacity(previous_opacity);
 
-                // Keep the transport band out of the window-drag surface so
-                // seeking and its buttons always retain the pointer gesture.
-                let video_hit = egui::Rect::from_min_max(
-                    rect.min,
-                    egui::pos2(rect.right(), rect.bottom() - 68.0),
+                // The picture is the double-click and drag surface. Reserve
+                // the actual transport overlay for its own gestures.
+                let transport_rect = egui::Rect::from_min_max(
+                    egui::pos2(rect.left() + 14.0, rect.bottom() - 68.0),
+                    egui::pos2(rect.right() - 14.0, rect.bottom() - 14.0),
                 );
                 let response = ui.interact(
-                    video_hit,
+                    image_hit,
                     ui.scope_id().with("video"),
                     egui::Sense::click_and_drag(),
                 );
-                if opening >= 1.0 && response.double_clicked() {
+                let on_transport = ctx
+                    .input(|i| i.pointer.interact_pos())
+                    .is_some_and(|p| transport_rect.contains(p));
+                if opening >= 1.0 && !on_transport && response.double_clicked() {
                     self.expand(&ctx);
                 }
-                if opening >= 1.0 && response.drag_started_by(egui::PointerButton::Primary) {
+                if opening >= 1.0
+                    && !on_transport
+                    && response.drag_started_by(egui::PointerButton::Primary)
+                {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
                 let now = ctx.input(|i| i.time);
