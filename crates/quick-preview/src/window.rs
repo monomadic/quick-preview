@@ -33,7 +33,8 @@ struct Preview {
     position: f64,
     playing: bool,
     expanded: bool,
-    hover_until: f64,
+    controls_opacity: f32,
+    last_ui_time: f64,
     error: Option<String>,
 }
 
@@ -56,7 +57,8 @@ impl Preview {
             position: 0.0,
             playing,
             expanded: false,
-            hover_until: 0.0,
+            controls_opacity: 0.0,
+            last_ui_time: 0.0,
             error,
         }
     }
@@ -170,11 +172,18 @@ impl eframe::App for Preview {
                 if response.double_clicked() {
                     self.expand(&ctx);
                 }
+                let now = ctx.input(|i| i.time);
+                let dt = (now - self.last_ui_time).max(0.0) as f32;
+                self.last_ui_time = now;
                 if ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p))) {
-                    self.hover_until = ctx.input(|i| i.time) + 1.5;
+                    self.controls_opacity = 1.0;
+                } else {
+                    self.controls_opacity = (self.controls_opacity - dt / 0.15).max(0.0);
                 }
 
-                if ctx.input(|i| i.time) <= self.hover_until {
+                if self.controls_opacity > 0.0 {
+                    let previous_opacity = ui.opacity();
+                    ui.set_opacity(previous_opacity * self.controls_opacity);
                     let controls = egui::Rect::from_min_max(
                         egui::pos2(rect.left() + 14.0, rect.bottom() - 68.0),
                         egui::pos2(rect.right() - 14.0, rect.bottom() - 14.0),
@@ -246,9 +255,15 @@ impl eframe::App for Preview {
                             self.seek(fraction as f64 * self.duration);
                         }
                     }
+                    ui.set_opacity(previous_opacity);
                 }
             });
-        ctx.request_repaint_after(Duration::from_millis(if self.playing { 16 } else { 100 }));
+        let fading = self.controls_opacity > 0.0 && self.controls_opacity < 1.0;
+        ctx.request_repaint_after(Duration::from_millis(if self.playing || fading {
+            16
+        } else {
+            100
+        }));
     }
 }
 
