@@ -11,7 +11,7 @@ sb-media = { git = "https://github.com/monomadic/switchblade.git", rev = "936592
 
 [features]
 default = ["window"]
-ui = ["dep:egui"]
+ui = ["dep:egui", "egui/default_fonts"]
 window = ["ui", "dep:eframe", "dep:wgpu"]
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
