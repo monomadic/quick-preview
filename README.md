@@ -50,3 +50,12 @@ Both the preview and seekbar clicks land on the preceding indexed keyframe when
 the container has a sync-sample table. Without one, FilmCraft requests the target
 frame through its decoder.
 
+
+## Embedded egui viewer
+
+Enable the `ui` feature with default features disabled for a host that already
+owns its event loop. Construct `Preview::new(options)` on a worker (it probes
+the file), then call `preview.draw(root)` inside egui's `Context::run_ui`.
+The host supplies pointer input and handles the Maximized and StartDrag viewport
+commands. Reserve host shortcuts by omitting keyboard events. The standalone
+window delegates to the same drawing code.

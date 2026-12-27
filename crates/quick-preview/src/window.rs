@@ -1,11 +1,11 @@
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, ColorImage, Stroke, TextureHandle, TextureOptions};
+use egui::{Color32, ColorImage, Stroke, TextureHandle, TextureOptions};
 use sb_media::SeekablePlayer;
 
 use crate::PreviewOptions;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "window"))]
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct WindowFrame {
@@ -16,11 +16,12 @@ struct WindowFrame {
     presentation_options: u64,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "window"))]
 unsafe extern "C" {
     fn quick_preview_set_expanded(expand: bool, saved: *mut WindowFrame) -> bool;
 }
 
+#[cfg(feature = "window")]
 /// Open the preview window and run its event loop until the window closes.
 /// Call this on the macOS main thread.
 pub fn show(options: PreviewOptions) -> eframe::Result {
@@ -37,11 +38,14 @@ pub fn show(options: PreviewOptions) -> eframe::Result {
     eframe::run_native(
         "Preview",
         native,
-        Box::new(move |cc| Ok(Box::new(Preview::new(cc, options)))),
+        Box::new(move |_| Ok(Box::new(Preview::new(options)))),
     )
 }
 
-struct Preview {
+/// Shared FilmCraft viewer. Embedded hosts supply egui input and handle viewport commands.
+pub struct Preview {
+    #[cfg(all(target_os = "macos", feature = "window"))]
+    standalone_frame: Option<WindowFrame>,
     options: PreviewOptions,
     player: Option<SeekablePlayer>,
     texture: Option<TextureHandle>,
@@ -56,8 +60,6 @@ struct Preview {
     seek_pending: bool,
     preview_size: (u32, u32),
     opening_started: Option<Instant>,
-    #[cfg(target_os = "macos")]
-    saved_frame: WindowFrame,
 }
 
 /// A separate, paced FilmCraft lane so hovering never moves the watched video.
@@ -72,7 +74,8 @@ struct HoverPreview {
 }
 
 impl Preview {
-    fn new(_cc: &eframe::CreationContext<'_>, options: PreviewOptions) -> Self {
+    /// Probes media synchronously. Construct off the UI thread for remote files.
+    pub fn new(options: PreviewOptions) -> Self {
         let meta = sb_media::probe(&options.path);
         let duration = meta.as_ref().and_then(|m| m.duration).unwrap_or(0.0);
         let (source_w, source_h, rotation) =
@@ -93,6 +96,8 @@ impl Preview {
             None
         };
         Self {
+            #[cfg(all(target_os = "macos", feature = "window"))]
+            standalone_frame: None,
             options,
             player,
             texture: None,
@@ -107,8 +112,6 @@ impl Preview {
             seek_pending: false,
             preview_size,
             opening_started: None,
-            #[cfg(target_os = "macos")]
-            saved_frame: WindowFrame::default(),
         }
     }
 
@@ -145,19 +148,16 @@ impl Preview {
         // A user-triggered size change is immediate, even if the initial
         // appearance has not quite finished.
         self.opening_started = Some(Instant::now() - Duration::from_millis(180));
-        #[cfg(target_os = "macos")]
-        {
-            // Called by the eframe UI on the main thread, with the preview
-            // window focused by the gesture that requested the toggle.
-            if unsafe { quick_preview_set_expanded(!self.expanded, &mut self.saved_frame) } {
+        #[cfg(all(target_os = "macos", feature = "window"))]
+        if let Some(frame) = &mut self.standalone_frame {
+            if unsafe { quick_preview_set_expanded(!self.expanded, frame) } {
                 self.expanded = !self.expanded;
             }
+            ctx.request_repaint();
+            return;
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            self.expanded = !self.expanded;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(self.expanded));
-        }
+        self.expanded = !self.expanded;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(self.expanded));
         ctx.request_repaint();
     }
 
@@ -230,6 +230,7 @@ impl Preview {
     }
 }
 
+#[cfg(feature = "window")]
 impl eframe::App for Preview {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         // The default eframe clear has alpha 180. In a transparent borderless
@@ -238,6 +239,25 @@ impl eframe::App for Preview {
     }
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        self.standalone_frame.get_or_insert_with(Default::default);
+        self.draw(root);
+    }
+}
+
+impl Preview {
+    /// Pass the actual expansion state on item changes.
+    pub fn set_expanded(&mut self, expanded: bool) {
+        self.expanded = expanded;
+    }
+
+    /// True once the current video's first frame has reached egui.
+    pub fn has_frame(&self) -> bool {
+        self.texture.is_some()
+    }
+
+    /// Render the shared controls and video into a host-provided root UI.
+    pub fn draw(&mut self, root: &mut egui::Ui) {
         let ctx = root.ctx().clone();
         self.opening_started.get_or_insert_with(Instant::now);
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) {

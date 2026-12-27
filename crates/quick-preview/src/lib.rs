@@ -33,8 +33,10 @@ impl PreviewOptions {
     }
 }
 
-#[cfg(feature = "window")]
+#[cfg(feature = "ui")]
 mod window;
+#[cfg(feature = "ui")]
+pub use window::Preview;
 #[cfg(feature = "window")]
 pub use window::show;
 mod session;

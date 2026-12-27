@@ -4,13 +4,15 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+egui = { version = "0.37", optional = true }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu_no_default_features"], optional = true }
 wgpu = { version = "30", default-features = true, optional = true }
 sb-media = { git = "https://github.com/monomadic/switchblade.git", rev = "936592196a807702f76bc8a697f0652d331d744b" }
 
 [features]
 default = ["window"]
-window = ["dep:eframe", "dep:wgpu"]
+ui = ["dep:egui"]
+window = ["ui", "dep:eframe", "dep:wgpu"]
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"
